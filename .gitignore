@@ -1,6 +1,39 @@
+# ─── 运行期个人数据 / 密钥 —— 绝不入库 ───
+data.json
+data.json.*
+*.local.json
+*.private.json
+*.bak*
+privateInfo/
+private/
+secrets/
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+*.token
+.npmrc
+
+# ─── 依赖与构建产物 ───
 node_modules/
-*.log
-.DS_Store
 # lib/ 提交进仓库：GitHub 安装不触发构建，开箱即用
-._*
+*.tsbuildinfo
+coverage/
+
+# ─── 编辑器 / 系统 ───
 .DS_Store
+._*
+*.swp
+*~
+.idea/
+.vscode/
+Thumbs.db
+
+# ─── 日志 ───
+*.log
+npm-debug.log*
+pnpm-debug.log*
