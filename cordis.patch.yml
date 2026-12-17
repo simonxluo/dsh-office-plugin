@@ -10,5 +10,5 @@
 #       csvDelimiter: ','     # csv 默认分隔符
 - insert:
     - id: tool-office
-      name: dsh-office-plugin
+      name: "@simonxluo/dsh-office-plugin"
       config: {}

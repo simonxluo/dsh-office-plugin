@@ -1,5 +1,5 @@
 {
-  "name": "dsh-office-plugin",
+  "name": "@simonxluo/dsh-office-plugin",
   "version": "0.2.0",
   "description": "DeepSeek Harness Office 工具包：agent 自助读写 Word(.docx)/Excel(.xlsx)/CSV 办公文档",
   "type": "module",
@@ -17,7 +17,8 @@
     "lib",
     "cordis.patch.yml",
     "locale/*.json",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "build": "tsc",
@@ -52,5 +53,13 @@
   "devDependencies": {
     "@types/node": "^22.15.0",
     "typescript": "^5.7.3"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/simonxluo/dsh-office-plugin.git"
+  },
+  "bugs": {
+    "url": "https://github.com/simonxluo/dsh-office-plugin/issues"
+  },
+  "homepage": "https://github.com/simonxluo/dsh-office-plugin#readme"
 }
