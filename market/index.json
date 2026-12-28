@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Office Tools",
+    "zh": "Office 工具包 · 项目索引"
+  },
+  "plugins": [
+    {
+      "name": "@simonxluo/dsh-office-plugin",
+      "author": "simonxluo",
+      "homepage": "https://github.com/simonxluo/dsh-office-plugin",
+      "repository": {
+        "url": "https://github.com/simonxluo/dsh-office-plugin"
+      },
+      "title": {
+        "en": "Office Tools",
+        "es": "Herramientas Office",
+        "ja": "Office ツールキット",
+        "zh": "Office 工具包"
+      },
+      "description": {
+        "en": "DeepSeek Harness Office toolkit: agent self-service reading and writing of Word (.docx), Excel (.xlsx), and CSV office documents.",
+        "es": "Kit de herramientas Office para DeepSeek Harness: el agente lee y escribe por sí mismo documentos Word (.docx), Excel (.xlsx) y CSV.",
+        "ja": "DeepSeek Harness Office ツールキット：Word(.docx)/Excel(.xlsx)/CSV オフィス文書を agent が自律的に読み書きできます。",
+        "zh": "DeepSeek Harness Office 工具包：agent 自助读写 Word(.docx)/Excel(.xlsx)/CSV 办公文档。"
+      },
+      "versions": [
+        {
+          "version": "0.2.1",
+          "publishTimestamp": 1798448151,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/simonxluo/dsh-office-plugin",
+            "commit": "975695297d37d313ce8b8865f87d31ea2497128b"
+          }
+        }
+      ]
+    }
+  ]
+}
