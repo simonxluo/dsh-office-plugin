@@ -18,6 +18,8 @@ DeepSeek Harness 的 Office 工具包:让 agent 自助**读写 Word(.docx)/ Exce
 
 路径规则:相对路径按**会话工作目录**解析,也接受绝对路径。写入自动创建父目录。
 读取超长会截断并标记 `truncated`;xlsx/csv 用 `offset`/`limit` 翻页。
+CSV 分页按逻辑记录计数，双引号内的换行保留在同一条记录中。
+一次 `office_edit_xlsx` 调用中的样式范围合计最多 25 万格，超出时请分批处理。
 
 ### 典型场景:行距过大的简历
 
@@ -30,6 +32,8 @@ DeepSeek Harness 的 Office 工具包:让 agent 自助**读写 Word(.docx)/ Exce
 ```
 
 ## 安装
+
+可在 DSH 插件发现中添加[项目索引](https://raw.githubusercontent.com/simonxluo/dsh-office-plugin/main/market/index.json)，选择 `@simonxluo/dsh-office-plugin` 安装或更新。
 
 ```
 dsh plugin --profile <profile> add github:simonxluo/dsh-office-plugin   # GitHub(已带构建产物)

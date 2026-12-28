@@ -1,15 +1,13 @@
 /** 8 个宿主工具定义:office_read / write_docx / write_xlsx / edit_xlsx / csv_write / docx_info / fix_docx / health */
-import fs from 'node:fs'
+import fs from 'node:fs/promises'
 import path from 'node:path'
+import { createRequire } from 'node:module'
 import type { OfficeConfig } from './config.js'
 import { ensureParent, fileExists, resolvePath, truncate } from './fs.js'
-import { detectDelimiter, parseCsv, toCsv } from './lib/csv.js'
-import { readDocx, writeDocx } from './lib/docx.js'
-import { fixDocx, inspectDocx } from './lib/docx-xml.js'
-import { editWorkbook, readWorkbook, writeWorkbook, type EditOp, type SheetInput } from './lib/xlsx.js'
+import { readCsvPage, toCsv } from './lib/csv.js'
+import type { EditOp, SheetInput } from './lib/xlsx.js'
 import type { OfficeToolDefinition, TextBlock } from './types.js'
 
-const PLUGIN_VERSION = '0.2.0'
 const OBJ_SCHEMA: Record<string, unknown> = { type: 'object', additionalProperties: true }
 
 function block(text: string): TextBlock[] {
@@ -17,7 +15,7 @@ function block(text: string): TextBlock[] {
 }
 
 /** office_read 的模型可见渲染:必须带上正文,否则调用方看不到文档内容 */
-function renderRead(v: unknown): string {
+function renderRead(v: unknown, raw: unknown, defaultLimit: number): string {
   const r = (v ?? {}) as {
     path?: string
     format?: string
@@ -29,8 +27,13 @@ function renderRead(v: unknown): string {
   const head = `已读取 ${r.path}(${r.format}${r.sheets?.length ? `, sheets: ${r.sheets.join('/')}` : ''}${
     typeof r.totalRows === 'number' ? `, 共 ${r.totalRows} 行` : ''
   })`
-  const warn = r.truncated ? '\n⚠️ 超长已截断,可用 offset/limit 翻页或缩小范围' : ''
-  return `${head}${warn}\n\n${r.text ?? ''}`
+  const args = (raw ?? {}) as Record<string, unknown>
+  const { offset, limit } = pageRange(args, defaultLimit)
+  const first = offset + 1
+  const page = typeof r.totalRows === 'number' && first <= r.totalRows
+    ? ` · 请求范围 第 ${first}–${Math.min(r.totalRows, first + limit - 1)} 行` : ''
+  const warn = r.truncated ? '\n⚠️ 仅展示部分内容，可用 offset/limit 翻页或缩小范围' : ''
+  return `${head}${page}${warn}\n\n${r.text ?? ''}`
 }
 
 function str(args: Record<string, unknown>, key: string): string {
@@ -40,6 +43,13 @@ function str(args: Record<string, unknown>, key: string): string {
 function numOr(args: Record<string, unknown>, key: string, fallback: number): number {
   const v = args[key]
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback
+}
+
+function pageRange(args: Record<string, unknown>, defaultLimit: number) {
+  return {
+    offset: Math.max(0, Math.floor(numOr(args, 'offset', 0))),
+    limit: Math.max(1, Math.floor(numOr(args, 'limit', defaultLimit))),
+  }
 }
 
 function requireString(args: Record<string, unknown>, key: string, label: string): string {
@@ -73,7 +83,7 @@ export function buildOfficeTools(config: OfficeConfig): OfficeToolDefinition[] {
         required: ['path'],
         additionalProperties: false,
       },
-      output: { schema: OBJ_SCHEMA, render: (_a, v) => block(renderRead(v)) },
+      output: { schema: OBJ_SCHEMA, render: (a, v) => block(renderRead(v, a, config.maxSheetRows)) },
       async execute(rawArgs, exec) {
         const args = (rawArgs ?? {}) as Record<string, unknown>
         const file = resolvePath(requireString(args, 'path', 'path'), exec)
@@ -83,25 +93,18 @@ export function buildOfficeTools(config: OfficeConfig): OfficeToolDefinition[] {
           throw new Error('旧版 .xls 二进制格式暂不支持,请先用 Excel/WPS 另存为 .xlsx(本插件读 .xlsx)')
         }
         const format = str(args, 'format') || 'auto'
-        const kind =
-          format === 'auto'
-            ? ext === '.docx'
-              ? 'docx'
-              : ext === '.xlsx'
-                ? 'xlsx'
-                : ext === '.csv' || ext === '.tsv' || ext === '.txt'
-                  ? 'csv'
-                  : ''
-            : format
-        const offset = Math.max(0, Math.floor(numOr(args, 'offset', 0)))
-        const limit = Math.max(1, Math.floor(numOr(args, 'limit', config.maxSheetRows)))
+        const formats: Record<string, string> = { '.docx': 'docx', '.xlsx': 'xlsx', '.csv': 'csv', '.tsv': 'csv', '.txt': 'csv' }
+        const kind = format === 'auto' ? formats[ext] : format
+        const { offset, limit } = pageRange(args, config.maxSheetRows)
         if (kind === 'docx') {
+          const { readDocx } = await import('./lib/docx.js')
           const raw = await readDocx(file)
           const out = truncate(raw, config.maxReadChars)
           return { path: file, format: 'docx', text: out.text, truncated: out.truncated }
         }
         if (kind === 'xlsx') {
           const sheet = str(args, 'sheet') || undefined
+          const { readWorkbook } = await import('./lib/xlsx.js')
           const result = await readWorkbook(file, sheet, offset, limit)
           const out = truncate(result.text, config.maxReadChars)
           return {
@@ -110,23 +113,12 @@ export function buildOfficeTools(config: OfficeConfig): OfficeToolDefinition[] {
             sheets: result.sheets,
             totalRows: result.totalRows,
             text: out.text,
-            truncated: out.truncated,
+            truncated: out.truncated || result.totalRows > offset + limit,
           }
         }
         if (kind === 'csv') {
-          const raw = fs.readFileSync(file, 'utf8')
-          const delimiter = ext === '.tsv' ? '\t' : detectDelimiter(raw)
-          const all = parseCsv(raw, delimiter)
-          const page = all.slice(offset, offset + limit)
-          const text = page.map(r => r.join('\t')).join('\n')
-          const out = truncate(text, config.maxReadChars)
-          return {
-            path: file,
-            format: 'csv',
-            totalRows: all.length,
-            text: out.text,
-            truncated: out.truncated || all.length > offset + limit,
-          }
+          const page = await readCsvPage(file, ext === '.tsv' ? '\t' : undefined, offset, limit, config.maxReadChars)
+          return { path: file, format: 'csv', ...page }
         }
         throw new Error(`无法识别的格式: ${file}(支持 .docx/.xlsx/.csv/.tsv/.txt,或用 format 指定)`)
       },
@@ -157,6 +149,7 @@ export function buildOfficeTools(config: OfficeConfig): OfficeToolDefinition[] {
         const file = resolvePath(requireString(args, 'path', 'path'), exec)
         const markdown = requireString(args, 'markdown', 'markdown')
         ensureParent(file)
+        const { writeDocx } = await import('./lib/docx.js')
         const result = await writeDocx(file, markdown, str(args, 'title') || undefined)
         return result
       },
@@ -200,6 +193,7 @@ export function buildOfficeTools(config: OfficeConfig): OfficeToolDefinition[] {
         const file = resolvePath(requireString(args, 'path', 'path'), exec)
         const sheets = requireArray(args, 'sheets', 'sheets') as SheetInput[]
         ensureParent(file)
+        const { writeWorkbook } = await import('./lib/xlsx.js')
         return await writeWorkbook(file, sheets)
       },
     },
@@ -249,6 +243,7 @@ export function buildOfficeTools(config: OfficeConfig): OfficeToolDefinition[] {
         const file = resolvePath(requireString(args, 'path', 'path'), exec)
         const ops = requireArray(args, 'ops', 'ops') as EditOp[]
         if (!fileExists(file)) throw new Error(`文件不存在: ${file}(edit 只改已有文件;新建请用 office_write_xlsx)`)
+        const { editWorkbook } = await import('./lib/xlsx.js')
         return await editWorkbook(file, ops)
       },
     },
@@ -278,7 +273,7 @@ export function buildOfficeTools(config: OfficeConfig): OfficeToolDefinition[] {
         const rows = requireArray(args, 'rows', 'rows') as unknown[][]
         const delimiter = str(args, 'delimiter') || config.csvDelimiter
         ensureParent(file)
-        fs.writeFileSync(file, toCsv(rows, delimiter), 'utf8')
+        await fs.writeFile(file, toCsv(rows, delimiter), 'utf8')
         return { path: file, rows: rows.length }
       },
     },
@@ -288,10 +283,12 @@ export function buildOfficeTools(config: OfficeConfig): OfficeToolDefinition[] {
       parameters: { type: 'object', properties: {}, additionalProperties: false },
       output: { schema: OBJ_SCHEMA, render: renderHealth },
       async execute() {
+        // Health explicitly verifies all engines. Normal startup only registers tools.
+        await Promise.all([import('./lib/xlsx.js'), import('./lib/docx.js'), import('./lib/docx-xml.js')])
         return {
           ok: true,
           plugin: 'dsh-office-plugin',
-          version: PLUGIN_VERSION,
+          version: createRequire(import.meta.url)('../package.json').version,
           engines: { exceljs: 'ok', mammoth: 'ok', docx: 'ok', jszip: 'ok' },
           config,
         }
@@ -316,8 +313,8 @@ export function buildOfficeTools(config: OfficeConfig): OfficeToolDefinition[] {
         const args = (rawArgs ?? {}) as Record<string, unknown>
         const file = resolvePath(requireString(args, 'path', 'path'), exec)
         if (!fileExists(file)) throw new Error(`文件不存在: ${file}`)
-        const info = await inspectDocx(file, Math.max(1, Math.floor(numOr(args, 'limit', 50))))
-        if (args.withParagraphs === false) info.items = []
+        const { inspectDocx } = await import('./lib/docx-xml.js')
+        const info = await inspectDocx(file, args.withParagraphs === false ? 0 : Math.max(1, Math.floor(numOr(args, 'limit', 50))))
         return info
       },
     },
@@ -348,6 +345,7 @@ export function buildOfficeTools(config: OfficeConfig): OfficeToolDefinition[] {
         if (mode === 'multiple' && typeof args.multiple !== 'number') throw new Error('mode=multiple 需要 multiple(倍数,如 1.15)')
         if (mode === 'exact' && typeof args.linePt !== 'number') throw new Error('mode=exact 需要 linePt(磅值,如 14)')
         const outPath = str(args, 'outputPath')
+        const { fixDocx } = await import('./lib/docx-xml.js')
         return await fixDocx(file, {
           mode,
           multiple: typeof args.multiple === 'number' ? args.multiple : undefined,

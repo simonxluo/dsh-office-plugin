@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import jszip from 'jszip'
 
 import { resolveConfig } from '../lib/config.js'
-import { parseCsv, toCsv } from '../lib/lib/csv.js'
+import { readCsvPage, toCsv } from '../lib/lib/csv.js'
 import { editWorkbook, readWorkbook, writeWorkbook } from '../lib/lib/xlsx.js'
 import { parseMarkdown, readDocx, writeDocx } from '../lib/lib/docx.js'
 import { buildOfficeTools } from '../lib/tools.js'
@@ -16,10 +16,15 @@ function tmpDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'office-suite-'))
 }
 
-test('csv roundtrip', () => {
+test('csv roundtrip', async t => {
   const rows = [['姓名', '备注'], ['张三', '含,逗号'], ['李四', '含"引号"']]
-  const text = toCsv(rows)
-  assert.deepEqual(parseCsv(text), rows)
+  const dir = tmpDir()
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'roundtrip.csv')
+  fs.writeFileSync(file, toCsv(rows))
+  const page = await readCsvPage(file, undefined, 0, 10, 500)
+  assert.equal(page.totalRows, rows.length)
+  assert.equal(page.text, rows.map(row => row.join('\t')).join('\n'))
 })
 
 test('markdown parser', () => {

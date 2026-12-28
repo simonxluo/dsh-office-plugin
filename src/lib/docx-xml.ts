@@ -1,5 +1,5 @@
 /** docx XML 级检查与行距修复:只动 <w:spacing>,其他格式原样保留 */
-import fs from 'node:fs'
+import fs from 'node:fs/promises'
 import jszip from 'jszip'
 
 export interface ParagraphInfo {
@@ -82,7 +82,7 @@ function paragraphText(p: string): string {
 }
 
 async function readDocumentXml(file: string): Promise<string> {
-  const zip = await jszip.loadAsync(fs.readFileSync(file))
+  const zip = await jszip.loadAsync(await fs.readFile(file))
   const entry = zip.file('word/document.xml')
   if (!entry) throw new Error('不是有效的 .docx(缺少 word/document.xml)')
   return await entry.async('string')
@@ -143,15 +143,18 @@ function ruleKeyOf(p: string): string {
 export async function inspectDocx(file: string, itemLimit = 50): Promise<DocxInfo> {
   const xml = await readDocumentXml(file)
   const items: ParagraphInfo[] = []
-  let index = 0
-  for (const p of xml.match(PARA_RE) ?? []) {
+  const lineSpacing = new Map<string, { lineRule: string; linePt: number | null; count: number }>()
+  const fonts: Record<string, number> = {}
+  const sizes: Record<string, number> = {}
+  let index = 0, emptyParagraphs = 0, withObjects = 0
+  for (const [p] of xml.matchAll(PARA_RE)) {
     const ppr = /<w:pPr>[\s\S]*?<\/w:pPr>/.exec(p)?.[0] ?? ''
     const spacing = /<w:spacing\b[^>]*\/>/.exec(ppr)
     const attrs = spacing ? parseAttrs(spacing[0]) : {}
     const sz = /<w:sz w:val="(\d+)"/.exec(p)
     const font = /w:eastAsia="([^"]+)"/.exec(p)
     const text = paragraphText(p)
-    items.push({
+    const it = {
       index: index++,
       text: text.slice(0, 40),
       isEmpty: text === '',
@@ -162,12 +165,10 @@ export async function inspectDocx(file: string, itemLimit = 50): Promise<DocxInf
       afterPt: attrs.after ? Number(attrs.after) / 20 : null,
       sizePt: sz ? Number(sz[1]) / 2 : null,
       eastAsiaFont: font ? font[1] : null,
-    })
-  }
-  const lineSpacing = new Map<string, { lineRule: string; linePt: number | null; count: number }>()
-  const fonts: Record<string, number> = {}
-  const sizes: Record<string, number> = {}
-  for (const it of items) {
+    }
+    if (it.isEmpty) emptyParagraphs++
+    if (it.hasObject) withObjects++
+    if (items.length < itemLimit) items.push(it)
     const key = `${it.lineRule || '(未设置)'}|${it.linePt ?? ''}`
     const cur = lineSpacing.get(key) ?? { lineRule: it.lineRule || '(未设置)', linePt: it.linePt, count: 0 }
     cur.count++
@@ -177,19 +178,19 @@ export async function inspectDocx(file: string, itemLimit = 50): Promise<DocxInf
   }
   return {
     path: file,
-    paragraphs: items.length,
-    emptyParagraphs: items.filter(i => i.isEmpty).length,
-    withObjects: items.filter(i => i.hasObject).length,
+    paragraphs: index,
+    emptyParagraphs,
+    withObjects,
     lineSpacing: [...lineSpacing.values()].sort((a, b) => b.count - a.count),
     fonts,
     sizes,
-    items: items.slice(0, Math.max(1, itemLimit)),
+    items,
   }
 }
 
 /** 修复行距(可选删空段落),返回变更统计;只动 spacing,其他格式不动 */
 export async function fixDocx(file: string, options: FixOptions): Promise<FixResult> {
-  const zip = await jszip.loadAsync(fs.readFileSync(file))
+  const zip = await jszip.loadAsync(await fs.readFile(file))
   const entry = zip.file('word/document.xml')
   if (!entry) throw new Error('不是有效的 .docx(缺少 word/document.xml)')
   const xml = await entry.async('string')
@@ -226,7 +227,7 @@ export async function fixDocx(file: string, options: FixOptions): Promise<FixRes
   })
 
   const after: Record<string, number> = {}
-  for (const p of out.match(PARA_RE) ?? []) {
+  for (const [p] of out.matchAll(PARA_RE)) {
     const key = ruleKeyOf(p)
     after[key] = (after[key] ?? 0) + 1
   }
@@ -236,7 +237,7 @@ export async function fixDocx(file: string, options: FixOptions): Promise<FixRes
     // 必须经 zip 重新打包:直接写 XML 字符串会得到非 docx 文件
     zip.file('word/document.xml', out)
     const buf = await zip.generateAsync({ type: 'nodebuffer' })
-    fs.writeFileSync(target, buf)
+    await fs.writeFile(target, buf)
   }
   return { path: target, dryRun: options.dryRun === true, changed, removedEmpty, rule, before, after }
 }

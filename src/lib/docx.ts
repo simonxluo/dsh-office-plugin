@@ -1,5 +1,5 @@
 /** Word(.docx)读写:读取用 mammoth,生成用 docx(均支持 Markdown 子集) */
-import fs from 'node:fs'
+import fs from 'node:fs/promises'
 import mammoth from 'mammoth'
 import {
   AlignmentType,
@@ -129,6 +129,6 @@ export async function writeDocx(
     sections: [{ children }],
   })
   const buf = await Packer.toBuffer(doc)
-  fs.writeFileSync(file, buf)
+  await fs.writeFile(file, buf)
   return { path: file, paragraphs, tables }
 }
